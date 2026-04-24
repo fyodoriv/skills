@@ -18,6 +18,7 @@ import { fetchSkillFolderHash, getGitHubToken } from './skill-lock.ts';
 import { readLocalLock, type LocalSkillLockEntry } from './local-lock.ts';
 import {
   buildUpdateInstallSource,
+  buildLocalUpdateAddArgs,
   buildLocalUpdateSource,
   formatSourceInput,
 } from './update-source.ts';
@@ -747,12 +748,18 @@ async function updateProjectSkills(
       continue;
     }
 
-    // Re-clone without -g to install at project scope
-    const result = spawnSync(process.execPath, [cliEntry, 'add', installUrl, '-y'], {
-      stdio: ['inherit', 'pipe', 'pipe'],
-      encoding: 'utf-8',
-      shell: process.platform === 'win32',
-    });
+    // Re-clone without -g to install at project scope. See
+    // `buildLocalUpdateAddArgs` for the `-s` narrowing that prevents the
+    // whole-repo install bug (closes #982).
+    const result = spawnSync(
+      process.execPath,
+      [cliEntry, ...buildLocalUpdateAddArgs(installUrl, safeName)],
+      {
+        stdio: ['inherit', 'pipe', 'pipe'],
+        encoding: 'utf-8',
+        shell: process.platform === 'win32',
+      }
+    );
 
     if (result.status === 0) {
       successCount++;
