@@ -4,7 +4,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { runCli } from './test-utils.ts';
 import { shouldInstallInternalSkills } from './skills.ts';
-import { parseAddOptions } from './add.ts';
+import { parseAddOptions, shouldAutoDefaultToCopy } from './add.ts';
 
 describe('add command', () => {
   let testDir: string;
@@ -388,6 +388,86 @@ describe('parseAddOptions', () => {
     expect(result.options.fullDepth).toBe(true);
     expect(result.options.list).toBe(true);
     expect(result.options.global).toBe(true);
+  });
+});
+
+describe('shouldAutoDefaultToCopy (#745)', () => {
+  // Bug: `npx skills add <src> -g -y -a claude-code --skill <name>` was
+  // silently flipping installMode to 'copy', skipping the canonical
+  // `~/.agents/skills/` directory entirely. Fix: don't auto-default to copy
+  // when installing globally, because canonical dir ≠ agent dir.
+
+  it('returns true for the legitimate single-agent project install (no -g)', () => {
+    // Pre-fix behavior preserved: project install + one agent dir → copy
+    // is fine because the agent dir IS the canonical write location.
+    expect(
+      shouldAutoDefaultToCopy({
+        uniqueAgentDirs: 1,
+        installGlobally: false,
+        userPassedCopyFlag: false,
+      })
+    ).toBe(true);
+  });
+
+  it('returns false for global install with single agent (fixes #745)', () => {
+    // The bug repro. With -g, the canonical `~/.agents/skills/` dir is
+    // distinct from the agent's `~/.claude/skills/` dir, so symlink IS
+    // meaningful even with one agent.
+    expect(
+      shouldAutoDefaultToCopy({
+        uniqueAgentDirs: 1,
+        installGlobally: true,
+        userPassedCopyFlag: false,
+      })
+    ).toBe(false);
+  });
+
+  it('returns false for global install with multiple agents (fixes #745)', () => {
+    // Defensive: also doesn't fire for multiple agents — the prompt should
+    // run instead. (Already covered by the uniqueDirs > 1 caller branch,
+    // but the helper itself encodes the rule correctly.)
+    expect(
+      shouldAutoDefaultToCopy({
+        uniqueAgentDirs: 2,
+        installGlobally: true,
+        userPassedCopyFlag: false,
+      })
+    ).toBe(false);
+  });
+
+  it('returns false when user explicitly passed --copy (no auto-default needed)', () => {
+    // `--copy` is the user's explicit choice; the helper just stays out of
+    // the way and the existing `options.copy ? 'copy' : 'symlink'`
+    // initializer wins.
+    expect(
+      shouldAutoDefaultToCopy({
+        uniqueAgentDirs: 1,
+        installGlobally: false,
+        userPassedCopyFlag: true,
+      })
+    ).toBe(false);
+  });
+
+  it('returns false when uniqueAgentDirs > 1 (prompt should run)', () => {
+    expect(
+      shouldAutoDefaultToCopy({
+        uniqueAgentDirs: 3,
+        installGlobally: false,
+        userPassedCopyFlag: false,
+      })
+    ).toBe(false);
+  });
+
+  it('returns true for project install with no detected agents (uniqueAgentDirs=0)', () => {
+    // Edge case: if no agents are selected, fall through to copy (the
+    // canonical `.agents/skills/` write happens regardless).
+    expect(
+      shouldAutoDefaultToCopy({
+        uniqueAgentDirs: 0,
+        installGlobally: false,
+        userPassedCopyFlag: false,
+      })
+    ).toBe(true);
   });
 });
 
