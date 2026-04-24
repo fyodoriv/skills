@@ -226,6 +226,35 @@ describe('local-lock', () => {
         await rm(dir, { recursive: true, force: true });
       }
     });
+
+    it('stores optional sourceUrl for well-known sources (fixes #666)', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        // Well-known entries write the hostname as `source` (for telemetry
+        // consistency) and the full install URL as `sourceUrl` so that
+        // experimental_install can re-fetch the well-known index.
+        await addSkillToLocalLock(
+          'react-spectrum-s2',
+          {
+            source: 'react-spectrum.adobe.com',
+            sourceUrl: 'https://react-spectrum.adobe.com',
+            sourceType: 'well-known',
+            computedHash: 'hash123',
+          },
+          dir
+        );
+
+        const lock = await readLocalLock(dir);
+        expect(lock.skills['react-spectrum-s2']).toEqual({
+          source: 'react-spectrum.adobe.com',
+          sourceUrl: 'https://react-spectrum.adobe.com',
+          sourceType: 'well-known',
+          computedHash: 'hash123',
+        });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('removeSkillFromLocalLock', () => {

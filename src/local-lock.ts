@@ -20,6 +20,15 @@ export interface LocalSkillLockEntry {
   /** The provider/source type (e.g., "github", "node_modules", "local") */
   sourceType: string;
   /**
+   * Original install URL — only set when `source` is a normalized identifier
+   * that the install layer cannot re-fetch from on its own (well-known sources
+   * use a hostname-only `source` for telemetry consistency, but
+   * `experimental_install` needs the full `https://...` URL to find the
+   * `/.well-known/agent-skills/index.json` again). Mirrors the global lock's
+   * `sourceUrl` field. See #666.
+   */
+  sourceUrl?: string;
+  /**
    * SHA-256 hash computed from all files in the skill folder.
    * Unlike the global lock which uses GitHub tree SHA, the local lock
    * computes the hash from actual file contents on disk.
