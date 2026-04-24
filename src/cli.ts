@@ -21,6 +21,7 @@ import {
   buildLocalUpdateSource,
   formatSourceInput,
 } from './update-source.ts';
+import { formatUpdateFailureMessage } from './update-error-output.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -701,7 +702,9 @@ async function updateGlobalSkills(
       console.log(`  ${TEXT}✓${RESET} Updated ${safeName}`);
     } else {
       failCount++;
-      console.log(`  ${DIM}✗ Failed to update ${safeName}${RESET}`);
+      for (const line of formatUpdateFailureMessage(safeName, result)) {
+        console.log(`  ${DIM}${line}${RESET}`);
+      }
     }
   }
 
@@ -759,7 +762,9 @@ async function updateProjectSkills(
       console.log(`  ${TEXT}✓${RESET} Updated ${safeName}`);
     } else {
       failCount++;
-      console.log(`  ${DIM}✗ Failed to update ${safeName}${RESET}`);
+      for (const line of formatUpdateFailureMessage(safeName, result)) {
+        console.log(`  ${DIM}${line}${RESET}`);
+      }
     }
   }
 
