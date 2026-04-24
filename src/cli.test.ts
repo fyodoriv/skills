@@ -82,5 +82,11 @@ describe('skills CLI', () => {
       const output = runCliOutput(['update']);
       expect(hasLogo(output)).toBe(false);
     }, 60000);
+
+    it('should not display logo for find <query> (machine-friendly output, fixes #1001)', () => {
+      // `find` makes an API call; short timeout covers only the initial path.
+      const output = runCliOutput(['find', 'nonexistent-query-deadbeef']);
+      expect(hasLogo(output)).toBe(false);
+    }, 60000);
   });
 });
