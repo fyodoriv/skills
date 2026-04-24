@@ -83,4 +83,40 @@ describe('skills CLI', () => {
       expect(hasLogo(output)).toBe(false);
     }, 60000);
   });
+
+  // Regression guard for #960 — `<subcommand> --help` must print help and
+  // exit without running the subcommand's side effects. Before the fix,
+  // `skills update --help` refetched every installed skill.
+  describe('subcommand --help does not run the subcommand', () => {
+    const mutatingSubcommands = [
+      'add',
+      'a',
+      'install',
+      'i',
+      'update',
+      'upgrade',
+      'check',
+      'init',
+      'experimental_install',
+      'experimental_sync',
+    ];
+    for (const sub of mutatingSubcommands) {
+      it(`'${sub} --help' prints top-level help`, () => {
+        const output = runCliOutput([sub, '--help']);
+        expect(output).toContain('Usage: skills <command> [options]');
+        expect(output).toContain('Manage Skills:');
+      });
+      it(`'${sub} -h' prints top-level help`, () => {
+        const output = runCliOutput([sub, '-h']);
+        expect(output).toContain('Usage: skills <command> [options]');
+      });
+    }
+
+    for (const sub of ['remove', 'rm', 'r']) {
+      it(`'${sub} --help' prints the dedicated remove help`, () => {
+        const output = runCliOutput([sub, '--help']);
+        expect(output).toContain('Usage: skills remove');
+      });
+    }
+  });
 });
