@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { createHash } from 'crypto';
-import { execSync } from 'child_process';
+import { resolveGitHubToken } from './github-auth.ts';
 
 const AGENTS_DIR = '.agents';
 const LOCK_FILE = '.skill-lock.json';
@@ -126,35 +126,18 @@ export function computeContentHash(content: string): string {
 /**
  * Get GitHub token from user's environment.
  * Tries in order:
- * 1. GITHUB_TOKEN environment variable
- * 2. GH_TOKEN environment variable
- * 3. gh CLI auth token (if gh is installed)
+ * 1. `GITHUB_TOKEN` environment variable
+ * 2. `GH_TOKEN` environment variable
+ * 3. `gh auth token` via the GitHub CLI (if installed) — UNLESS the user has
+ *    set `SKILLS_NO_GH_AUTH=1` (or `=true`) to opt out of the gh CLI
+ *    fallback. The opt-out exists because invoking `gh auth token` triggers
+ *    Windows Defender / Intune MDM alerts on corporate machines (see
+ *    https://github.com/vercel-labs/skills/issues/523 and #328).
  *
  * @returns The token string or null if not available
  */
 export function getGitHubToken(): string | null {
-  // Check environment variables first
-  if (process.env.GITHUB_TOKEN) {
-    return process.env.GITHUB_TOKEN;
-  }
-  if (process.env.GH_TOKEN) {
-    return process.env.GH_TOKEN;
-  }
-
-  // Try gh CLI
-  try {
-    const token = execSync('gh auth token', {
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
-    if (token) {
-      return token;
-    }
-  } catch {
-    // gh not installed or not authenticated
-  }
-
-  return null;
+  return resolveGitHubToken();
 }
 
 /**
