@@ -94,8 +94,13 @@ export async function writeLocalLock(lock: LocalSkillLockFile, cwd?: string): Pr
 
 /**
  * Compute a SHA-256 hash from all files in a skill directory.
+ *
  * Reads all files recursively, sorts them by relative path for determinism,
- * and produces a single hash from their concatenated contents.
+ * and produces a single hash from their concatenated contents. Line endings
+ * (`\r\n`, `\r`) are normalized to `\n` before hashing so the same skill
+ * produces the same hash on Windows and Unix — avoids spurious cross-platform
+ * lockfile churn when a contributor's git is configured with
+ * `core.autocrlf=true` (see GitHub issue #781).
  */
 export async function computeSkillFolderHash(skillDir: string): Promise<string> {
   const files: Array<{ relativePath: string; content: Buffer }> = [];
@@ -108,10 +113,67 @@ export async function computeSkillFolderHash(skillDir: string): Promise<string> 
   for (const file of files) {
     // Include the path in the hash so renames are detected
     hash.update(file.relativePath);
-    hash.update(file.content);
+    hash.update(normalizeLineEndingsIfTextual(file.content));
   }
 
   return hash.digest('hex');
+}
+
+/**
+ * Well-known magic bytes for common binary formats the hasher shouldn't
+ * touch. Anything else is treated as textual and gets line-ending
+ * normalization. Kept deliberately conservative — false positives (treating
+ * binary as text) would corrupt hashes, false negatives (skipping
+ * normalization on a text file that happens to contain 0x00) just leave
+ * the existing cross-platform drift in place for that file.
+ */
+const BINARY_MAGIC_BYTES: ReadonlyArray<ReadonlyArray<number>> = [
+  [0x89, 0x50, 0x4e, 0x47], // PNG
+  [0xff, 0xd8, 0xff], // JPEG
+  [0x47, 0x49, 0x46, 0x38], // GIF
+  [0x25, 0x50, 0x44, 0x46], // PDF
+  [0x50, 0x4b, 0x03, 0x04], // ZIP (and ZIP-family: docx, xlsx, jar)
+  [0x7f, 0x45, 0x4c, 0x46], // ELF
+  [0xca, 0xfe, 0xba, 0xbe], // Java class / Mach-O fat
+  [0x1f, 0x8b, 0x08], // gzip
+];
+
+function looksBinary(content: Buffer): boolean {
+  if (content.length === 0) return false;
+  for (const magic of BINARY_MAGIC_BYTES) {
+    if (content.length < magic.length) continue;
+    let match = true;
+    for (let i = 0; i < magic.length; i++) {
+      if (content[i] !== magic[i]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  // Heuristic: a NUL byte in the first 8 KB is a strong binary signal.
+  const sampleEnd = Math.min(content.length, 8192);
+  for (let i = 0; i < sampleEnd; i++) {
+    if (content[i] === 0x00) return true;
+  }
+  return false;
+}
+
+/**
+ * Normalize `\r\n` and bare `\r` to `\n` for textual files so the hash is
+ * platform-independent. Binary files are returned unchanged — line-ending
+ * normalization in a PNG would corrupt it. See {@link looksBinary} for the
+ * binary-detection rules.
+ */
+function normalizeLineEndingsIfTextual(content: Buffer): Buffer {
+  if (looksBinary(content)) return content;
+  // Fast path: no CRs at all.
+  if (content.indexOf(0x0d) === -1) return content;
+  // Normalize CRLF -> LF and bare CR -> LF. Do it in one pass via string
+  // replacement; the buffer is already known to be text at this point.
+  const text = content.toString('utf8');
+  const normalized = text.replace(/\r\n?/g, '\n');
+  return Buffer.from(normalized, 'utf8');
 }
 
 async function collectFiles(

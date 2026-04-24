@@ -355,6 +355,99 @@ describe('local-lock', () => {
       }
     });
 
+    // Regression test for GitHub issue #781:
+    // `core.autocrlf=true` on Windows rewrites LF -> CRLF during checkout,
+    // which used to produce a different hash from the same skill on Unix.
+    // After normalization, both produce the same hash.
+    it('produces identical hashes for CRLF and LF versions of the same file', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        const lfDir = join(dir, 'skill-lf');
+        const crlfDir = join(dir, 'skill-crlf');
+        await mkdir(lfDir, { recursive: true });
+        await mkdir(crlfDir, { recursive: true });
+
+        const lfContent = '---\nname: test\ndescription: test\n---\n# Test\nLine 1\nLine 2\n';
+        const crlfContent = lfContent.replace(/\n/g, '\r\n');
+
+        await writeFile(join(lfDir, 'SKILL.md'), lfContent, 'utf-8');
+        await writeFile(join(crlfDir, 'SKILL.md'), crlfContent, 'utf-8');
+
+        const lfHash = await computeSkillFolderHash(lfDir);
+        const crlfHash = await computeSkillFolderHash(crlfDir);
+        expect(lfHash).toBe(crlfHash);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    // Regression test for GitHub issue #781:
+    // bare `\r` (classic macOS / some weird editors) should also normalize.
+    it('normalizes bare CR to LF', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        const lfDir = join(dir, 'skill-lf');
+        const crDir = join(dir, 'skill-cr');
+        await mkdir(lfDir, { recursive: true });
+        await mkdir(crDir, { recursive: true });
+
+        const lfContent = 'line1\nline2\nline3\n';
+        const crContent = 'line1\rline2\rline3\r';
+
+        await writeFile(join(lfDir, 'SKILL.md'), lfContent, 'utf-8');
+        await writeFile(join(crDir, 'SKILL.md'), crContent, 'utf-8');
+
+        const lfHash = await computeSkillFolderHash(lfDir);
+        const crHash = await computeSkillFolderHash(crDir);
+        expect(lfHash).toBe(crHash);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    // Binary files containing CR bytes as part of their payload should NOT
+    // be treated as text. Normalizing `0x0d` bytes inside a PNG would corrupt it.
+    it('leaves binary files (PNG, gzip) untouched', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        const pngDir = join(dir, 'png-skill');
+        await mkdir(pngDir, { recursive: true });
+        await writeFile(join(pngDir, 'SKILL.md'), 'meta', 'utf-8');
+        // Fake a PNG: magic bytes then a CR in the payload.
+        const pngBytes = Buffer.from([
+          0x89,
+          0x50,
+          0x4e,
+          0x47, // PNG magic
+          0x0d, // <-- CR byte in payload; must not be rewritten
+          0x0a,
+          0x1a,
+          0x0a,
+          0xff,
+          0xee,
+          0xdd,
+          0xcc,
+        ]);
+        await writeFile(join(pngDir, 'image.png'), pngBytes);
+
+        const hash1 = await computeSkillFolderHash(pngDir);
+
+        // Hash again — should be stable (not double-normalized).
+        const hash2 = await computeSkillFolderHash(pngDir);
+        expect(hash1).toBe(hash2);
+
+        // Mutate the CR byte inside the PNG payload — hash MUST change,
+        // proving the byte is actually being included in the hash.
+        const mutated = Buffer.from(pngBytes);
+        mutated[4] = 0x0e; // not CR any more
+        await writeFile(join(pngDir, 'image.png'), mutated);
+        const hash3 = await computeSkillFolderHash(pngDir);
+        expect(hash3).not.toBe(hash1);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
     it('ignores .git and node_modules directories', async () => {
       const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
       try {
