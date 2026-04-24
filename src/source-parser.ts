@@ -2,6 +2,38 @@ import { isAbsolute, resolve } from 'path';
 import type { ParsedSource } from './types.ts';
 
 /**
+ * Compute the `source` string that should be written to a skills-lock.json
+ * entry for a parsed install source. The lock source must preserve enough
+ * information for a subsequent `experimental_install` to resolve to the
+ * same content.
+ *
+ *   - SSH URLs (`git@host:owner/repo.git`) — kept verbatim so private repos
+ *     that require SSH authentication still restore. (Precedent: #588.)
+ *   - Shorthand with subpath (`owner/repo/<subpath>`) — the `<subpath>`
+ *     component is load-bearing (skills may live under `skills/local/`, etc.);
+ *     keep it so `discoverSkills` walks into the right directory on restore.
+ *     (Precedent: #1005.)
+ *   - Everything else — normalize to `owner/repo` (or `group/subgroup/repo`
+ *     for GitLab) so lock entries remain short and host-host comparisons
+ *     work via `parseOwnerRepo`.
+ *
+ * Returns `null` for sources that can't be persisted remotely (local paths,
+ * unparseable URLs). Callers fall back to alternate fields (e.g.
+ * `parsed.url`) in that case.
+ */
+export function getLockSource(parsed: ParsedSource): string | null {
+  if (parsed.url.startsWith('git@')) {
+    return parsed.url;
+  }
+  const ownerRepo = getOwnerRepo(parsed);
+  if (!ownerRepo) return null;
+  if (parsed.subpath) {
+    return `${ownerRepo}/${parsed.subpath}`;
+  }
+  return ownerRepo;
+}
+
+/**
  * Extract owner/repo (or group/subgroup/repo for GitLab) from a parsed source
  * for lockfile tracking and telemetry.
  * Returns null for local paths or unparseable sources.
