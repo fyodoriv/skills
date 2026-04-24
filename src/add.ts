@@ -1860,10 +1860,42 @@ async function promptForFindSkills(
   }
 }
 
+// Short flags that take no argument and can be combined (POSIX-style: `-yg` ≡ `-y -g`).
+// `-a` and `-s` take values, so they can't be in the middle of a combined run.
+// Long flags (`--xxx`) and stand-alone short flags pass through unchanged.
+const COMBINABLE_SHORT_FLAGS = new Set(['y', 'g', 'l']);
+
+function expandCombinedShortFlags(args: string[]): string[] {
+  const out: string[] = [];
+  for (const arg of args) {
+    if (
+      typeof arg === 'string' &&
+      arg.length > 2 &&
+      arg.startsWith('-') &&
+      !arg.startsWith('--') &&
+      [...arg.slice(1)].every((c) => COMBINABLE_SHORT_FLAGS.has(c))
+    ) {
+      // Split `-yg` → `-y`, `-g`. Bail out on the first unknown letter so we
+      // don't accidentally re-interpret unrelated tokens.
+      for (const c of arg.slice(1)) {
+        out.push(`-${c}`);
+      }
+    } else {
+      out.push(arg);
+    }
+  }
+  return out;
+}
+
 // Parse command line options from args array
 export function parseAddOptions(args: string[]): { source: string[]; options: AddOptions } {
   const options: AddOptions = {};
   const source: string[] = [];
+
+  // POSIX-style: combined short flags (`-yg`) expand to (`-y`, `-g`) before parsing.
+  // Without this, `-yg` is silently dropped as an unknown token, leaving both
+  // `-y` and `-g` unset and re-triggering interactive prompts. See #793.
+  args = expandCombinedShortFlags(args);
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
