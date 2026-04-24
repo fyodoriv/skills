@@ -9,14 +9,34 @@ export class GitCloneError extends Error {
   readonly url: string;
   readonly isTimeout: boolean;
   readonly isAuthError: boolean;
+  readonly isGitMissing: boolean;
 
-  constructor(message: string, url: string, isTimeout = false, isAuthError = false) {
+  constructor(
+    message: string,
+    url: string,
+    isTimeout = false,
+    isAuthError = false,
+    isGitMissing = false
+  ) {
     super(message);
     this.name = 'GitCloneError';
     this.url = url;
     this.isTimeout = isTimeout;
     this.isAuthError = isAuthError;
+    this.isGitMissing = isGitMissing;
   }
+}
+
+/**
+ * Detects whether a clone error was caused by `git` missing from PATH.
+ * Node's child_process spawn raises `ENOENT` when the command isn't found.
+ * Surfacing this explicitly lets the CLI render an actionable message instead
+ * of a raw stack trace (see upstream issue #1010 — reporter hit this on
+ * Windows without git installed). Exported for testing and for callers that
+ * want to branch on the reason.
+ */
+export function isGitMissingError(errorMessage: string): boolean {
+  return /spawn\s+git\s+ENOENT/iu.test(errorMessage) || /git[^a-z0-9]+ENOENT/iu.test(errorMessage);
 }
 
 export async function cloneRepo(url: string, ref?: string): Promise<string> {
@@ -51,6 +71,20 @@ export async function cloneRepo(url: string, ref?: string): Promise<string> {
       errorMessage.includes('could not read Username') ||
       errorMessage.includes('Permission denied') ||
       errorMessage.includes('Repository not found');
+    const isMissingGit = isGitMissingError(errorMessage);
+
+    if (isMissingGit) {
+      throw new GitCloneError(
+        `git is not installed or not on PATH. \`skills add\` needs git to clone \`${url}\`.\n` +
+          `  - macOS: brew install git (or xcode-select --install)\n` +
+          `  - Windows: https://git-scm.com/download/win\n` +
+          `  - Linux: use your package manager (apt, dnf, pacman, ...)`,
+        url,
+        false,
+        false,
+        true
+      );
+    }
 
     if (isTimeout) {
       throw new GitCloneError(
