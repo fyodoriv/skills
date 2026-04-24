@@ -5,6 +5,7 @@ import { join } from 'path';
 import { agents, detectInstalledAgents } from './agents.ts';
 import { track } from './telemetry.ts';
 import { removeSkillFromLock, getSkillFromLock } from './skill-lock.ts';
+import { removeSkillFromLocalLock } from './local-lock.ts';
 import type { AgentType } from './types.ts';
 import {
   getInstallPath,
@@ -214,6 +215,14 @@ export async function removeCommand(skillNames: string[], options: RemoveOptions
 
       if (isGlobal) {
         await removeSkillFromLock(skillName);
+      } else {
+        // Issue #808: project-scoped `skills remove` has to update
+        // `skills-lock.json` too. Leaving a stale entry there causes drift:
+        // next `experimental_install` re-materializes the removed skill and
+        // the lock file falsely implies a still-installed state. The helper
+        // returns `false` when the entry wasn't present, which is fine —
+        // treat missing entries as a no-op rather than an error.
+        await removeSkillFromLocalLock(skillName, cwd);
       }
 
       results.push({
