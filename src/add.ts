@@ -558,8 +558,16 @@ async function handleWellKnownSkills(
 
     if (installedAgents.length === 0) {
       if (options.yes) {
-        targetAgents = validAgents as AgentType[];
-        p.log.info('Installing to all agents');
+        // Issue #916: when no agents are detected and -y is set, fall back to
+        // the universal `.agents/skills/` location only. The previous
+        // "install to all" fallback was creating per-agent directories
+        // (notably `skills/` at project root for openclaw) for agents the
+        // user does not have installed — surprising side effects from
+        // `update -p -y`. Universal-only is conservative and matches the
+        // de-facto convention any agent reading `.agents/skills/` already
+        // honors.
+        targetAgents = getUniversalAgents();
+        p.log.info('No agents detected. Installing to .agents/skills/');
       } else {
         p.log.info('Select agents to install skills to');
 
@@ -1241,8 +1249,10 @@ export async function runAdd(args: string[], options: AddOptions = {}): Promise<
 
       if (installedAgents.length === 0) {
         if (options.yes) {
-          targetAgents = validAgents as AgentType[];
-          p.log.info('Installing to all agents');
+          // Issue #916: see notes above. Universal-only fallback prevents
+          // surprising per-agent directories at project root.
+          targetAgents = getUniversalAgents();
+          p.log.info('No agents detected. Installing to .agents/skills/');
         } else {
           p.log.info('Select agents to install skills to');
 
