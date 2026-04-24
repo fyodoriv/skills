@@ -18,6 +18,7 @@ import type { Skill, AgentType, RemoteSkill } from './types.ts';
 import type { WellKnownSkill } from './providers/wellknown.ts';
 import { agents, detectInstalledAgents, isUniversalAgent } from './agents.ts';
 import { AGENTS_DIR, SKILLS_SUBDIR } from './constants.ts';
+import { isExcludedFromInstall } from './skill-excludes.ts';
 import { parseSkillMd } from './skills.ts';
 
 export type InstallMode = 'symlink' | 'copy';
@@ -322,16 +323,6 @@ export async function installSkillForAgent(
   }
 }
 
-const EXCLUDE_FILES = new Set(['metadata.json']);
-const EXCLUDE_DIRS = new Set(['.git', '__pycache__', '__pypackages__']);
-
-const isExcluded = (name: string, isDirectory: boolean = false): boolean => {
-  if (EXCLUDE_FILES.has(name)) return true;
-  if (name.startsWith('.')) return true;
-  if (isDirectory && EXCLUDE_DIRS.has(name)) return true;
-  return false;
-};
-
 async function copyDirectory(src: string, dest: string): Promise<void> {
   await mkdir(dest, { recursive: true });
 
@@ -340,7 +331,7 @@ async function copyDirectory(src: string, dest: string): Promise<void> {
   // Copy files and directories in parallel
   await Promise.all(
     entries
-      .filter((entry) => !isExcluded(entry.name, entry.isDirectory()))
+      .filter((entry) => !isExcludedFromInstall(entry.name, entry.isDirectory()))
       .map(async (entry) => {
         const srcPath = join(src, entry.name);
         const destPath = join(dest, entry.name);

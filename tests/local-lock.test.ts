@@ -376,6 +376,78 @@ describe('local-lock', () => {
         await rm(dir, { recursive: true, force: true });
       }
     });
+
+    // Regression tests for https://github.com/vercel-labs/skills/issues/806:
+    // computedHash must match the filter applied by the installer, otherwise
+    // the hash stored in skills-lock.json cannot be verified against the
+    // files that actually land on disk.
+    it('ignores metadata.json so the hash matches the installed copy', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        const skillDir = join(dir, 'my-skill');
+        await mkdir(skillDir, { recursive: true });
+        await writeFile(join(skillDir, 'SKILL.md'), 'content', 'utf-8');
+
+        const hashBefore = await computeSkillFolderHash(skillDir);
+
+        await writeFile(join(skillDir, 'metadata.json'), '{"x":1}', 'utf-8');
+
+        const hashAfter = await computeSkillFolderHash(skillDir);
+        expect(hashAfter).toBe(hashBefore);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('ignores dotfiles so the hash matches the installed copy', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        const skillDir = join(dir, 'my-skill');
+        await mkdir(skillDir, { recursive: true });
+        await writeFile(join(skillDir, 'SKILL.md'), 'content', 'utf-8');
+
+        const hashBefore = await computeSkillFolderHash(skillDir);
+
+        await writeFile(join(skillDir, '.DS_Store'), 'noise', 'utf-8');
+        await writeFile(join(skillDir, '.env'), 'SECRET=1', 'utf-8');
+        await mkdir(join(skillDir, '.vscode'), { recursive: true });
+        await writeFile(join(skillDir, '.vscode', 'settings.json'), '{}', 'utf-8');
+
+        const hashAfter = await computeSkillFolderHash(skillDir);
+        expect(hashAfter).toBe(hashBefore);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('ignores Python artifact directories (__pycache__, __pypackages__)', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        const skillDir = join(dir, 'my-skill');
+        await mkdir(skillDir, { recursive: true });
+        await writeFile(join(skillDir, 'SKILL.md'), 'content', 'utf-8');
+
+        const hashBefore = await computeSkillFolderHash(skillDir);
+
+        await mkdir(join(skillDir, '__pycache__'), { recursive: true });
+        await writeFile(
+          join(skillDir, '__pycache__', 'script.cpython-312.pyc'),
+          'bytecode',
+          'utf-8'
+        );
+        await mkdir(join(skillDir, '__pypackages__', '3.12', 'lib'), { recursive: true });
+        await writeFile(
+          join(skillDir, '__pypackages__', '3.12', 'lib', 'placeholder.py'),
+          '',
+          'utf-8'
+        );
+
+        const hashAfter = await computeSkillFolderHash(skillDir);
+        expect(hashAfter).toBe(hashBefore);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('merge conflict friendliness', () => {
