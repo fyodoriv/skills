@@ -21,6 +21,7 @@ import {
   buildLocalUpdateSource,
   formatSourceInput,
 } from './update-source.ts';
+import { buildUpdateSpawnPlan } from './update-spawn.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -690,10 +691,13 @@ async function updateGlobalSkills(
       );
       continue;
     }
-    const result = spawnSync(process.execPath, [cliEntry, 'add', installUrl, '-g', '-y'], {
+    const plan = buildUpdateSpawnPlan(process.execPath, cliEntry, installUrl, {
+      global: true,
+    });
+    const result = spawnSync(plan.command, plan.args, {
       stdio: ['inherit', 'pipe', 'pipe'],
       encoding: 'utf-8',
-      shell: process.platform === 'win32',
+      shell: plan.shell,
     });
 
     if (result.status === 0) {
@@ -748,10 +752,13 @@ async function updateProjectSkills(
     }
 
     // Re-clone without -g to install at project scope
-    const result = spawnSync(process.execPath, [cliEntry, 'add', installUrl, '-y'], {
+    const plan = buildUpdateSpawnPlan(process.execPath, cliEntry, installUrl, {
+      global: false,
+    });
+    const result = spawnSync(plan.command, plan.args, {
       stdio: ['inherit', 'pipe', 'pipe'],
       encoding: 'utf-8',
-      shell: process.platform === 'win32',
+      shell: plan.shell,
     });
 
     if (result.status === 0) {
