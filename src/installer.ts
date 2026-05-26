@@ -139,6 +139,34 @@ async function resolveParentSymlinks(path: string): Promise<string> {
 }
 
 /**
+ * Returns true when `a` and `b` resolve to the same physical directory on
+ * disk (after resolving symlinks both at the leaf and at any parent).
+ *
+ * Used to avoid the "rm -rf the source you're about to copy from" failure
+ * mode reported in issue #886: installing from `./.agents/skills/<name>` to
+ * the canonical `.agents/skills/<name>` is a no-op physically — but the
+ * old code path called `cleanAndCreateDirectory(canonicalDir)` first, which
+ * deleted the user's source files before `copyDirectory` could read them.
+ */
+async function isSamePath(a: string, b: string): Promise<boolean> {
+  const resolvedA = resolve(a);
+  const resolvedB = resolve(b);
+  if (resolvedA === resolvedB) return true;
+
+  const [realA, realB] = await Promise.all([
+    realpath(resolvedA).catch(() => resolvedA),
+    realpath(resolvedB).catch(() => resolvedB),
+  ]);
+  if (realA === realB) return true;
+
+  const [parentA, parentB] = await Promise.all([
+    resolveParentSymlinks(a),
+    resolveParentSymlinks(b),
+  ]);
+  return parentA === parentB;
+}
+
+/**
  * Creates a symlink, handling cross-platform differences
  * Returns true if symlink was created, false if fallback to copy is needed
  */
@@ -264,6 +292,15 @@ export async function installSkillForAgent(
   try {
     // For copy mode, skip canonical directory and copy directly to agent location
     if (installMode === 'copy') {
+      // Issue #886: skip the clean+copy when source already lives at the
+      // target — otherwise we delete the user's source before reading it.
+      if (await isSamePath(skill.path, agentDir)) {
+        return {
+          success: true,
+          path: agentDir,
+          mode: 'copy',
+        };
+      }
       await cleanAndCreateDirectory(agentDir);
       await copyDirectory(skill.path, agentDir);
 
@@ -274,9 +311,15 @@ export async function installSkillForAgent(
       };
     }
 
-    // Symlink mode: copy to canonical location and symlink to agent location
-    await cleanAndCreateDirectory(canonicalDir);
-    await copyDirectory(skill.path, canonicalDir);
+    // Symlink mode: copy to canonical location and symlink to agent location.
+    // Issue #886: when the source already lives at the canonical path
+    // (e.g. `skills add ./.agents/skills/<name>`), don't wipe + re-copy —
+    // that destroys the user's source files. Just skip ahead to the
+    // agent-symlink step; the canonical directory is already correct.
+    if (!(await isSamePath(skill.path, canonicalDir))) {
+      await cleanAndCreateDirectory(canonicalDir);
+      await copyDirectory(skill.path, canonicalDir);
+    }
 
     // For universal agents with global install, the skill is already in the canonical
     // ~/.agents/skills directory. Skip creating a symlink to the agent-specific global dir
@@ -293,9 +336,13 @@ export async function installSkillForAgent(
     const symlinkCreated = await createSymlink(canonicalDir, agentDir);
 
     if (!symlinkCreated) {
-      // Symlink failed, fall back to copy
-      await cleanAndCreateDirectory(agentDir);
-      await copyDirectory(skill.path, agentDir);
+      // Symlink failed, fall back to copy. Issue #886 guard: if the source
+      // and the agent dir happen to resolve to the same path, leave the
+      // contents alone instead of clean+copy.
+      if (!(await isSamePath(skill.path, agentDir))) {
+        await cleanAndCreateDirectory(agentDir);
+        await copyDirectory(skill.path, agentDir);
+      }
 
       return {
         success: true,
