@@ -428,6 +428,26 @@ export interface AddOptions {
 }
 
 /**
+ * Decide whether to auto-default to `copy` mode without prompting.
+ *
+ * Symlink vs copy is meaningless ONLY when (a) the user did not pass
+ * `--copy`, (b) all selected agents share the same skillsDir, AND (c)
+ * the install is non-global (no separate canonical `~/.agents/skills/`
+ * dir exists). For global installs, the canonical dir is always distinct
+ * from the agent-specific dir, so the user's implicit symlink default
+ * stays meaningful even with one agent — see #745.
+ */
+export function shouldAutoDefaultToCopy(input: {
+  uniqueAgentDirs: number;
+  installGlobally: boolean;
+  userPassedCopyFlag: boolean;
+}): boolean {
+  if (input.userPassedCopyFlag) return false;
+  if (input.uniqueAgentDirs > 1) return false;
+  return !input.installGlobally;
+}
+
+/**
  * Handle skills from a well-known endpoint (RFC 8615).
  * Discovers skills from /.well-known/agent-skills/index.json (preferred)
  * or /.well-known/skills/index.json (legacy fallback).
@@ -638,7 +658,10 @@ async function handleWellKnownSkills(
   let installMode: InstallMode = options.copy ? 'copy' : 'symlink';
 
   // Only prompt for install mode when there are multiple unique target directories.
-  // When all selected agents share the same skillsDir, symlink vs copy is meaningless.
+  // When all selected agents share the same skillsDir AND we're not also writing
+  // to the canonical universal `~/.agents/skills/` location, symlink vs copy is
+  // meaningless. Global installs always have a separate canonical dir, so
+  // symlink IS meaningful even with one agent — see #745.
   const uniqueDirs = new Set(targetAgents.map((a) => agents[a].skillsDir));
 
   if (!options.copy && !options.yes && uniqueDirs.size > 1) {
@@ -660,8 +683,17 @@ async function handleWellKnownSkills(
     }
 
     installMode = modeChoice as InstallMode;
-  } else if (uniqueDirs.size <= 1) {
-    // Single target directory — default to copy (no symlink needed)
+  } else if (
+    shouldAutoDefaultToCopy({
+      uniqueAgentDirs: uniqueDirs.size,
+      installGlobally,
+      userPassedCopyFlag: options.copy === true,
+    })
+  ) {
+    // Single target directory and not global — symlink vs copy is meaningless,
+    // default to copy. For global installs the canonical `~/.agents/skills/`
+    // location is always distinct from the agent-specific dir, so the user's
+    // implicit symlink default (#745) is preserved.
     installMode = 'copy';
   }
 
@@ -1324,7 +1356,10 @@ export async function runAdd(args: string[], options: AddOptions = {}): Promise<
     let installMode: InstallMode = options.copy ? 'copy' : 'symlink';
 
     // Only prompt for install mode when there are multiple unique target directories.
-    // When all selected agents share the same skillsDir, symlink vs copy is meaningless.
+    // When all selected agents share the same skillsDir AND we're not also writing
+    // to the canonical universal `~/.agents/skills/` location, symlink vs copy is
+    // meaningless. Global installs always have a separate canonical dir, so
+    // symlink IS meaningful even with one agent — see #745.
     const uniqueDirs = new Set(targetAgents.map((a) => agents[a].skillsDir));
 
     if (!options.copy && !options.yes && uniqueDirs.size > 1) {
@@ -1347,8 +1382,17 @@ export async function runAdd(args: string[], options: AddOptions = {}): Promise<
       }
 
       installMode = modeChoice as InstallMode;
-    } else if (uniqueDirs.size <= 1) {
-      // Single target directory — default to copy (no symlink needed)
+    } else if (
+      shouldAutoDefaultToCopy({
+        uniqueAgentDirs: uniqueDirs.size,
+        installGlobally,
+        userPassedCopyFlag: options.copy === true,
+      })
+    ) {
+      // Single target directory and not global — symlink vs copy is meaningless,
+      // default to copy. For global installs the canonical `~/.agents/skills/`
+      // location is always distinct from the agent-specific dir, so the user's
+      // implicit symlink default (#745) is preserved.
       installMode = 'copy';
     }
 
