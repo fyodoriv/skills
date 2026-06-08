@@ -798,7 +798,11 @@ async function handleWellKnownSkills(
     }
   }
 
-  // Add to local lock file for project-scoped installs
+  // Add to local lock file for project-scoped installs.
+  // Persist the full well-known URL as `source` so `skills update` can
+  // rebuild the original install source later. `sourceIdentifier` is a
+  // trimmed owner/repo-style tag suited for telemetry, not for round-
+  // tripping through the updater. See issue #999.
   if (successful.length > 0 && !installGlobally) {
     const successfulSkillNames = new Set(successful.map((r) => r.skill));
     for (const skill of selectedSkills) {
@@ -811,7 +815,7 @@ async function handleWellKnownSkills(
             await addSkillToLocalLock(
               skill.installName,
               {
-                source: sourceIdentifier,
+                source: url,
                 sourceType: 'well-known',
                 computedHash,
               },
