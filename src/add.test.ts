@@ -486,3 +486,87 @@ This is a test skill for -y flag mode testing.
     expect(result.exitCode).toBe(0);
   });
 });
+
+describe('agent fallback when no agents detected (issue #916)', () => {
+  let sourceDir: string;
+  let projectDir: string;
+  let fakeHome: string;
+
+  beforeEach(() => {
+    const stamp = Date.now();
+    sourceDir = join(tmpdir(), `skills-916-source-${stamp}`);
+    projectDir = join(tmpdir(), `skills-916-project-${stamp}`);
+    fakeHome = join(tmpdir(), `skills-916-home-${stamp}`);
+    mkdirSync(sourceDir, { recursive: true });
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(fakeHome, { recursive: true });
+
+    // A minimal local skill source.
+    const skillDir = join(sourceDir, 'fallback-skill');
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(
+      join(skillDir, 'SKILL.md'),
+      `---
+name: fallback-skill
+description: Verifies the no-agent-detected fallback path
+---
+
+# Fallback Skill
+
+This skill exists to verify the issue #916 fallback.
+`
+    );
+  });
+
+  afterEach(() => {
+    for (const dir of [sourceDir, projectDir, fakeHome]) {
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('with -y and no agents detected, installs to .agents/skills/ ONLY (not openclaw `skills/`)', () => {
+    // HOME points at an empty directory so detectInstalledAgents() returns
+    // no detected agents (no ~/.claude, no ~/.cursor, no ~/.openclaw, etc.).
+    const result = runCli(['add', sourceDir, '-y'], projectDir, {
+      HOME: fakeHome,
+      USERPROFILE: fakeHome, // Windows equivalent
+    });
+
+    expect(result.exitCode).toBe(0);
+    // Universal canonical location must be populated.
+    expect(existsSync(join(projectDir, '.agents', 'skills', 'fallback-skill'))).toBe(true);
+
+    // Issue #916 regression guard: openclaw's `skills/` MUST NOT be created
+    // at the project root when openclaw is not installed.
+    expect(existsSync(join(projectDir, 'skills', 'fallback-skill'))).toBe(false);
+
+    // And the messaging should reflect the new fallback policy, not the old
+    // "Installing to all agents" footgun.
+    expect(result.stdout).not.toContain('Installing to all agents');
+    expect(result.stdout).toContain('No agents detected');
+  });
+
+  it('does not create per-agent directories for non-universal agents at project root', () => {
+    // Sanity check: a sample of non-universal agent skill directories that
+    // the old fallback would have populated.
+    const nonUniversalAgentDirs = [
+      'skills', // openclaw — the one in the bug report
+      '.augment/skills',
+      '.claude/skills',
+      '.kiro/skills',
+      '.goose/skills',
+    ];
+
+    runCli(['add', sourceDir, '-y'], projectDir, {
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
+    });
+
+    for (const dir of nonUniversalAgentDirs) {
+      expect(
+        existsSync(join(projectDir, dir, 'fallback-skill')),
+        `Expected NOT to create ${dir}/fallback-skill in fresh project, but it exists`
+      ).toBe(false);
+    }
+  });
+});
