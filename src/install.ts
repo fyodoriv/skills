@@ -1,9 +1,33 @@
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
-import { readLocalLock } from './local-lock.ts';
+import { readLocalLock, type LocalSkillLockEntry } from './local-lock.ts';
 import { runAdd } from './add.ts';
 import { runSync, parseSyncOptions } from './sync.ts';
 import { getUniversalAgents } from './agents.ts';
+
+/**
+ * Resolve the install string used to re-fetch a locked skill.
+ *
+ * Prefer `sourceUrl` (full install URL) over the normalized `source` when
+ * present — well-known entries store the hostname in `source` but need the
+ * full `https://...` URL to re-discover the well-known index. Falls back to
+ * `source` for git/local entries that don't set `sourceUrl`. For lock files
+ * written before #666 (well-known with hostname-only `source` and no
+ * `sourceUrl`), recover by prepending `https://` so old lock files restore
+ * correctly without forcing users to re-add. See #666.
+ */
+export function resolveLockEntrySource(entry: LocalSkillLockEntry): string {
+  let refetch = entry.sourceUrl ?? entry.source;
+  if (
+    entry.sourceType === 'well-known' &&
+    !entry.sourceUrl &&
+    !refetch.startsWith('http://') &&
+    !refetch.startsWith('https://')
+  ) {
+    refetch = `https://${refetch}`;
+  }
+  return entry.ref ? `${refetch}#${entry.ref}` : refetch;
+}
 
 /**
  * Install all skills from the local skills-lock.json.
@@ -40,7 +64,7 @@ export async function runInstallFromLock(args: string[]): Promise<void> {
       continue;
     }
 
-    const installSource = entry.ref ? `${entry.source}#${entry.ref}` : entry.source;
+    const installSource = resolveLockEntrySource(entry);
     const existing = bySource.get(installSource);
     if (existing) {
       existing.skills.push(skillName);

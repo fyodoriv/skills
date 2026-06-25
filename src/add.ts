@@ -812,6 +812,11 @@ async function handleWellKnownSkills(
               skill.installName,
               {
                 source: sourceIdentifier,
+                // Persist the full install URL so `experimental_install`
+                // can re-fetch the well-known index. Without this, the
+                // hostname-only `source` is misclassified as a git source
+                // and clone fails. See #666.
+                sourceUrl: url,
                 sourceType: 'well-known',
                 computedHash,
               },
