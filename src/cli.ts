@@ -853,6 +853,37 @@ async function main(): Promise<void> {
   const command = args[0];
   const restArgs = args.slice(1);
 
+  // Global subcommand --help guard (fixes #960). `--help` after any
+  // subcommand must print help and exit without running the subcommand's
+  // side effects. `remove --help` keeps its dedicated detailed help; every
+  // other mutating subcommand falls back to the top-level help.
+  const MUTATING_SUBCOMMANDS = new Set([
+    'add',
+    'a',
+    'install',
+    'i',
+    'update',
+    'upgrade',
+    'check',
+    'remove',
+    'rm',
+    'r',
+    'init',
+    'experimental_install',
+    'experimental_sync',
+  ]);
+  if (
+    MUTATING_SUBCOMMANDS.has(command) &&
+    (restArgs.includes('--help') || restArgs.includes('-h'))
+  ) {
+    if (command === 'remove' || command === 'rm' || command === 'r') {
+      showRemoveHelp();
+    } else {
+      showHelp();
+    }
+    return;
+  }
+
   switch (command) {
     case 'find':
     case 'search':
@@ -883,15 +914,12 @@ async function main(): Promise<void> {
     }
     case 'remove':
     case 'rm':
-    case 'r':
-      // Check for --help or -h flag
-      if (restArgs.includes('--help') || restArgs.includes('-h')) {
-        showRemoveHelp();
-        break;
-      }
+    case 'r': {
+      // --help is handled by the global MUTATING_SUBCOMMANDS guard above.
       const { skills, options: removeOptions } = parseRemoveOptions(restArgs);
       await removeCommand(skills, removeOptions);
       break;
+    }
     case 'experimental_sync': {
       showLogo();
       const { options: syncOptions } = parseSyncOptions(restArgs);
