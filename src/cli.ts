@@ -858,8 +858,10 @@ async function main(): Promise<void> {
     case 'search':
     case 'f':
     case 's':
-      showLogo();
-      console.log();
+      // `find` output is a discovery payload often pasted into LLM context
+      // or consumed by tooling. Skip the ASCII banner so the first lines of
+      // output are the install hint + results, matching `list` and `remove`
+      // which already omit it. Fixes #1001.
       await runFind(restArgs);
       break;
     case 'init':
