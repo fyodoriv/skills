@@ -376,6 +376,90 @@ describe('local-lock', () => {
         await rm(dir, { recursive: true, force: true });
       }
     });
+
+    // Regression test for GitHub issue #806:
+    // the stored hash has to match what the installer writes to disk,
+    // otherwise the lock file hash cannot be re-verified against the
+    // installed skill — which is the whole point of the hash.
+    it('ignores files the installer drops (metadata.json, dotfiles, __pycache__)', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        const skillDir = join(dir, 'my-skill');
+        await mkdir(skillDir, { recursive: true });
+        await writeFile(join(skillDir, 'SKILL.md'), 'content', 'utf-8');
+
+        const hashBefore = await computeSkillFolderHash(skillDir);
+
+        // Files and dirs the installer never copies:
+        //  - metadata.json (explicit exclude)
+        //  - dotfiles at any level (.envrc, .DS_Store, etc.)
+        //  - __pycache__ directory (Python bytecode cache)
+        await writeFile(join(skillDir, 'metadata.json'), '{"name":"meta"}', 'utf-8');
+        await writeFile(join(skillDir, '.envrc'), 'export FOO=bar', 'utf-8');
+        await writeFile(join(skillDir, '.DS_Store'), 'macos-junk', 'utf-8');
+        await mkdir(join(skillDir, '__pycache__'), { recursive: true });
+        await writeFile(join(skillDir, '__pycache__', 'a.pyc'), 'bytecode', 'utf-8');
+        await mkdir(join(skillDir, '__pypackages__', 'lib'), { recursive: true });
+        await writeFile(
+          join(skillDir, '__pypackages__', 'lib', 'mod.py'),
+          'def f(): pass',
+          'utf-8'
+        );
+        // Dotfile inside a subdirectory should also be excluded.
+        await mkdir(join(skillDir, 'sub'), { recursive: true });
+        await writeFile(join(skillDir, 'sub', '.keep'), 'placeholder', 'utf-8');
+
+        const hashAfter = await computeSkillFolderHash(skillDir);
+        expect(hashAfter).toBe(hashBefore);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    // Regression test for GitHub issue #806:
+    // the hash should be identical between the *source* skill folder
+    // (what agentbrew/installer reads from) and the *installed* copy on disk
+    // (what the installer wrote after filtering). If the hash diverges we
+    // cannot tell "user tampered with the installed copy" apart from "the
+    // installer legitimately dropped the excluded files."
+    it('matches the hash of a simulated post-install copy', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'lock-test-'));
+      try {
+        // Source: resembles a real skill repo with install-excluded noise.
+        const source = join(dir, 'source');
+        await mkdir(source, { recursive: true });
+        await writeFile(
+          join(source, 'SKILL.md'),
+          '---\nname: test\ndescription: test\n---\n# Test\n',
+          'utf-8'
+        );
+        await writeFile(join(source, 'metadata.json'), '{"build":"123"}', 'utf-8');
+        await writeFile(join(source, '.envrc'), 'x=1', 'utf-8');
+        await mkdir(join(source, 'assets'), { recursive: true });
+        await writeFile(join(source, 'assets', 'example.md'), 'example', 'utf-8');
+        await mkdir(join(source, '__pycache__'), { recursive: true });
+        await writeFile(join(source, '__pycache__', 'SKILL.cpython-39.pyc'), 'bin', 'utf-8');
+
+        // Installed copy: exactly what the installer would write
+        // (manually reproduced here to mirror `copyDirectory`'s behavior —
+        // drops `metadata.json`, `.envrc`, `__pycache__`, keeps the rest).
+        const installed = join(dir, 'installed');
+        await mkdir(installed, { recursive: true });
+        await writeFile(
+          join(installed, 'SKILL.md'),
+          '---\nname: test\ndescription: test\n---\n# Test\n',
+          'utf-8'
+        );
+        await mkdir(join(installed, 'assets'), { recursive: true });
+        await writeFile(join(installed, 'assets', 'example.md'), 'example', 'utf-8');
+
+        const sourceHash = await computeSkillFolderHash(source);
+        const installedHash = await computeSkillFolderHash(installed);
+        expect(sourceHash).toBe(installedHash);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('merge conflict friendliness', () => {

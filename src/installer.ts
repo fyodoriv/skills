@@ -322,15 +322,48 @@ export async function installSkillForAgent(
   }
 }
 
-const EXCLUDE_FILES = new Set(['metadata.json']);
-const EXCLUDE_DIRS = new Set(['.git', '__pycache__', '__pypackages__']);
+/**
+ * File names that the installer never copies into the installed skill
+ * directory (in addition to any name starting with a dot).
+ *
+ * Exported so other modules — notably the lock file's skill-folder hash —
+ * can apply the same filter and compute a hash that actually matches the
+ * installed on-disk layout. Without this shared list, `computeSkillFolderHash`
+ * would hash files that `copyDirectory` later drops, and the lock file hash
+ * could not be re-verified against the installed copy (see GitHub issue #806).
+ */
+export const EXCLUDE_FILES = new Set(['metadata.json']);
 
-const isExcluded = (name: string, isDirectory: boolean = false): boolean => {
+/**
+ * Directory names excluded during install (in addition to any name starting
+ * with a dot). Keep in sync with {@link EXCLUDE_FILES} — both are consumed
+ * by `isExcludedFromInstall`.
+ */
+export const EXCLUDE_DIRS = new Set(['.git', '__pycache__', '__pypackages__']);
+
+/**
+ * Returns `true` when an entry with the given name (and directory flag)
+ * should NOT be copied into the installed skill directory.
+ *
+ * The exclusion rules are:
+ *   1. Explicit file names in {@link EXCLUDE_FILES} (e.g. `metadata.json`).
+ *   2. Any entry whose name starts with `.` (dotfiles and dot-directories).
+ *   3. Explicit directory names in {@link EXCLUDE_DIRS} when `isDirectory` is
+ *      `true` (e.g. `__pycache__`).
+ *
+ * Exported so `computeSkillFolderHash` in `src/local-lock.ts` can apply the
+ * same filter — the lock file hash must match what the installer actually
+ * wrote to disk, otherwise it cannot be used to verify the installed copy.
+ */
+export function isExcludedFromInstall(name: string, isDirectory: boolean = false): boolean {
   if (EXCLUDE_FILES.has(name)) return true;
   if (name.startsWith('.')) return true;
   if (isDirectory && EXCLUDE_DIRS.has(name)) return true;
   return false;
-};
+}
+
+// Legacy alias kept for backwards compatibility inside this module.
+const isExcluded = isExcludedFromInstall;
 
 async function copyDirectory(src: string, dest: string): Promise<void> {
   await mkdir(dest, { recursive: true });

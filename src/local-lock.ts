@@ -1,6 +1,7 @@
 import { readFile, writeFile, readdir, stat } from 'fs/promises';
 import { join, relative } from 'path';
 import { createHash } from 'crypto';
+import { isExcludedFromInstall } from './installer.ts';
 
 const LOCAL_LOCK_FILE = 'skills-lock.json';
 const CURRENT_VERSION = 1;
@@ -94,8 +95,18 @@ export async function writeLocalLock(lock: LocalSkillLockFile, cwd?: string): Pr
 
 /**
  * Compute a SHA-256 hash from all files in a skill directory.
- * Reads all files recursively, sorts them by relative path for determinism,
- * and produces a single hash from their concatenated contents.
+ *
+ * Reads all files recursively using the **same file-exclusion rules as the
+ * installer** (see {@link isExcludedFromInstall}) — this is important because
+ * the hash stored in `skills-lock.json` is meant to be verifiable against
+ * the installed copy on disk, and the installer drops `metadata.json`,
+ * dotfiles, and a handful of directories (`__pycache__`, `.git`, etc.)
+ * during install. If the hash included files the installer doesn't copy,
+ * the lock file hash would not match the installed layout and verification
+ * would always fail (see GitHub issue #806).
+ *
+ * Files are sorted by relative path for determinism, and both the path and
+ * content contribute to the hash so file renames are detected.
  */
 export async function computeSkillFolderHash(skillDir: string): Promise<string> {
   const files: Array<{ relativePath: string; content: Buffer }> = [];
@@ -114,6 +125,14 @@ export async function computeSkillFolderHash(skillDir: string): Promise<string> 
   return hash.digest('hex');
 }
 
+/**
+ * Legacy `node_modules` skip — preserved so an npm-installed skill (which
+ * lives inside `node_modules`) doesn't recurse into its own nested
+ * `node_modules` tree when hashing. The installer never ships nested
+ * `node_modules`, so this matches installed layout too.
+ */
+const EXTRA_HASH_SKIP_DIRS = new Set(['node_modules']);
+
 async function collectFiles(
   baseDir: string,
   currentDir: string,
@@ -126,10 +145,15 @@ async function collectFiles(
       const fullPath = join(currentDir, entry.name);
 
       if (entry.isDirectory()) {
-        // Skip .git and node_modules within skill dirs
-        if (entry.name === '.git' || entry.name === 'node_modules') return;
+        // Mirror the installer's exclusion rules so the stored hash can be
+        // re-verified against the installed copy. Also skip `node_modules`
+        // explicitly — the installer doesn't copy those, and we don't want
+        // transient dependency bloat in the hash either way.
+        if (isExcludedFromInstall(entry.name, true)) return;
+        if (EXTRA_HASH_SKIP_DIRS.has(entry.name)) return;
         await collectFiles(baseDir, fullPath, results);
       } else if (entry.isFile()) {
+        if (isExcludedFromInstall(entry.name, false)) return;
         const content = await readFile(fullPath);
         const relativePath = relative(baseDir, fullPath).split('\\').join('/');
         results.push({ relativePath, content });
