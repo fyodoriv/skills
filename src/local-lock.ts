@@ -1,6 +1,7 @@
 import { readFile, writeFile, readdir, stat } from 'fs/promises';
 import { join, relative } from 'path';
 import { createHash } from 'crypto';
+import { isExcludedFromInstall } from './skill-excludes.ts';
 
 const LOCAL_LOCK_FILE = 'skills-lock.json';
 const CURRENT_VERSION = 1;
@@ -96,6 +97,10 @@ export async function writeLocalLock(lock: LocalSkillLockFile, cwd?: string): Pr
  * Compute a SHA-256 hash from all files in a skill directory.
  * Reads all files recursively, sorts them by relative path for determinism,
  * and produces a single hash from their concatenated contents.
+ *
+ * Applies the same `isExcludedFromInstall` filter as the installer's
+ * `copyDirectory`, so the recorded hash can be verified against what
+ * actually lands in the install target. See issue #806.
  */
 export async function computeSkillFolderHash(skillDir: string): Promise<string> {
   const files: Array<{ relativePath: string; content: Buffer }> = [];
@@ -123,11 +128,11 @@ async function collectFiles(
 
   await Promise.all(
     entries.map(async (entry) => {
+      if (isExcludedFromInstall(entry.name, entry.isDirectory())) return;
+
       const fullPath = join(currentDir, entry.name);
 
       if (entry.isDirectory()) {
-        // Skip .git and node_modules within skill dirs
-        if (entry.name === '.git' || entry.name === 'node_modules') return;
         await collectFiles(baseDir, fullPath, results);
       } else if (entry.isFile()) {
         const content = await readFile(fullPath);
