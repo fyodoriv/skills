@@ -23,10 +23,17 @@ export interface WellKnownSkillEntry {
 
 /**
  * Represents a skill with all its files fetched from a well-known endpoint.
+ *
+ * `files` holds raw bytes (`Uint8Array`) so binary assets — executables,
+ * images, fonts, archives — round-trip byte-for-byte from server to disk.
+ * Storing the bytes as decoded strings (`response.text()` → `'utf-8'`)
+ * mangled non-UTF-8 content and inflated file sizes when re-encoded
+ * (issue #953). SKILL.md and any text file is still trivially recovered
+ * with `new TextDecoder().decode(bytes)`.
  */
 export interface WellKnownSkill extends RemoteSkill {
-  /** All files in the skill, keyed by relative path */
-  files: Map<string, string>;
+  /** All files in the skill, keyed by relative path. Raw bytes — see #953. */
+  files: Map<string, Uint8Array>;
   /** The entry from the index.json */
   indexEntry: WellKnownSkillEntry;
 }
@@ -266,7 +273,10 @@ export class WellKnownProvider implements HostProvider {
       // Build the skill base URL: {baseUrl}/.well-known/agent-skills/{skill-name}
       const skillBaseUrl = `${baseUrl.replace(/\/$/, '')}/${resolvedPath}/${entry.name}`;
 
-      // Fetch SKILL.md first (required)
+      // Fetch SKILL.md first (required) — bytes, not text. We decode for
+      // frontmatter parsing, but we keep the raw bytes for the install step
+      // so non-UTF-8 content (binaries, BOMs, mixed encodings) round-trips
+      // correctly. See issue #953.
       const skillMdUrl = `${skillBaseUrl}/SKILL.md`;
       const response = await fetch(skillMdUrl);
 
@@ -274,7 +284,8 @@ export class WellKnownProvider implements HostProvider {
         return null;
       }
 
-      const content = await response.text();
+      const skillMdBytes = new Uint8Array(await response.arrayBuffer());
+      const content = new TextDecoder('utf-8').decode(skillMdBytes);
       const { data } = parseFrontmatter(content);
 
       // Validate frontmatter has name and description
@@ -282,9 +293,9 @@ export class WellKnownProvider implements HostProvider {
         return null;
       }
 
-      // Fetch all other files
-      const files = new Map<string, string>();
-      files.set('SKILL.md', content);
+      // Fetch all other files as raw bytes
+      const files = new Map<string, Uint8Array>();
+      files.set('SKILL.md', skillMdBytes);
 
       // Fetch remaining files in parallel
       const otherFiles = entry.files.filter((f) => f.toLowerCase() !== 'skill.md');
@@ -293,8 +304,8 @@ export class WellKnownProvider implements HostProvider {
           const fileUrl = `${skillBaseUrl}/${filePath}`;
           const fileResponse = await fetch(fileUrl);
           if (fileResponse.ok) {
-            const fileContent = await fileResponse.text();
-            return { path: filePath, content: fileContent };
+            const fileBytes = new Uint8Array(await fileResponse.arrayBuffer());
+            return { path: filePath, content: fileBytes };
           }
         } catch {
           // Ignore individual file fetch errors

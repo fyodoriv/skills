@@ -620,10 +620,14 @@ export async function installWellKnownSkillForAgent(
   }
 
   /**
-   * Write all skill files to a directory (assumes directory already exists)
+   * Write all skill files to a directory (assumes directory already exists).
+   *
+   * Files are written byte-for-byte. The earlier `writeFile(..., 'utf-8')`
+   * round-trip mangled binary assets (executables, images, fonts, archives)
+   * because the bytes were already decoded to a string upstream. See issue #953.
    */
   async function writeSkillFiles(targetDir: string): Promise<void> {
-    for (const [filePath, content] of skill.files) {
+    for (const [filePath, bytes] of skill.files) {
       // Validate file path doesn't escape the target directory
       const fullPath = join(targetDir, filePath);
       if (!isPathSafe(targetDir, fullPath)) {
@@ -636,7 +640,7 @@ export async function installWellKnownSkillForAgent(
         await mkdir(parentDir, { recursive: true });
       }
 
-      await writeFile(fullPath, content, 'utf-8');
+      await writeFile(fullPath, bytes);
     }
   }
 
