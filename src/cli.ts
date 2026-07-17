@@ -590,8 +590,10 @@ async function getProjectSkillsForUpdate(
 // ============================================
 
 async function updateGlobalSkills(
-  skillFilter?: string[]
+  skillFilter?: string[],
+  options: { checkOnly?: boolean } = {}
 ): Promise<{ successCount: number; failCount: number; checkedCount: number }> {
+  const checkOnly = options.checkOnly ?? false;
   const lock = readSkillLock();
   const skillNames = Object.keys(lock.skills);
   let successCount = 0;
@@ -677,6 +679,21 @@ async function updateGlobalSkills(
   console.log(`${TEXT}Found ${updates.length} global update(s)${RESET}`);
   console.log();
 
+  // `check` is documented as a read-only inspection (see AGENTS.md "Update
+  // Checking System"). List the outdated skills and return without writing
+  // to disk or re-invoking `skills add`. `update` still runs the install
+  // pass below. Fixes #954.
+  if (checkOnly) {
+    for (const update of updates) {
+      const safeName = sanitizeMetadata(update.name);
+      console.log(`  ${DIM}•${RESET} ${safeName} ${DIM}(${update.source})${RESET}`);
+    }
+    console.log();
+    console.log(`${DIM}Run${RESET} ${TEXT}npx skills update${RESET} ${DIM}to apply.${RESET}`);
+    printSkippedSkills(skipped);
+    return { successCount, failCount, checkedCount };
+  }
+
   for (const update of updates) {
     const safeName = sanitizeMetadata(update.name);
     console.log(`${TEXT}Updating ${safeName}...${RESET}`);
@@ -714,8 +731,10 @@ async function updateGlobalSkills(
 // ============================================
 
 async function updateProjectSkills(
-  skillFilter?: string[]
+  skillFilter?: string[],
+  options: { checkOnly?: boolean } = {}
 ): Promise<{ successCount: number; failCount: number; foundCount: number }> {
+  const checkOnly = options.checkOnly ?? false;
   const projectSkills = await getProjectSkillsForUpdate(skillFilter);
   let successCount = 0;
   let failCount = 0;
@@ -728,6 +747,23 @@ async function updateProjectSkills(
       );
     }
     return { successCount, failCount, foundCount: 0 };
+  }
+
+  // `check` is read-only per AGENTS.md. List the project skills that would
+  // be refreshed and return; `update` still runs the refresh below.
+  // Fixes #954.
+  if (checkOnly) {
+    console.log(
+      `${TEXT}Found ${projectSkills.length} project skill(s) tracked in skills-lock.json${RESET}`
+    );
+    console.log();
+    for (const skill of projectSkills) {
+      const safeName = sanitizeMetadata(skill.name);
+      console.log(`  ${DIM}•${RESET} ${safeName}`);
+    }
+    console.log();
+    console.log(`${DIM}Run${RESET} ${TEXT}npx skills update${RESET} ${DIM}to refresh.${RESET}`);
+    return { successCount, failCount, foundCount: projectSkills.length };
   }
 
   console.log(`${TEXT}Refreshing ${projectSkills.length} project skill(s)...${RESET}`);
@@ -770,12 +806,18 @@ async function updateProjectSkills(
 // runUpdate
 // ============================================
 
-async function runUpdate(args: string[] = []): Promise<void> {
-  const options = parseUpdateOptions(args);
-  const scope = await resolveUpdateScope(options);
+async function runUpdate(
+  args: string[] = [],
+  options: { checkOnly?: boolean } = {}
+): Promise<void> {
+  const checkOnly = options.checkOnly ?? false;
+  const updateOptions = parseUpdateOptions(args);
+  const scope = await resolveUpdateScope(updateOptions);
 
-  if (options.skills) {
-    console.log(`${TEXT}Updating ${options.skills.join(', ')}...${RESET}`);
+  if (updateOptions.skills) {
+    console.log(
+      `${TEXT}${checkOnly ? 'Checking' : 'Updating'} ${updateOptions.skills.join(', ')}...${RESET}`
+    );
   } else {
     console.log(`${TEXT}Checking for skill updates...${RESET}`);
   }
@@ -787,36 +829,44 @@ async function runUpdate(args: string[] = []): Promise<void> {
 
   // ---- Global update ----
   if (scope === 'global' || scope === 'both') {
-    if (scope === 'both' && !options.skills) {
+    if (scope === 'both' && !updateOptions.skills) {
       console.log(`${BOLD}Global Skills${RESET}`);
     }
-    const { successCount, failCount, checkedCount } = await updateGlobalSkills(options.skills);
+    const { successCount, failCount, checkedCount } = await updateGlobalSkills(
+      updateOptions.skills,
+      { checkOnly }
+    );
     totalSuccess += successCount;
     totalFail += failCount;
     totalFound += checkedCount;
-    if (scope === 'both' && !options.skills) {
+    if (scope === 'both' && !updateOptions.skills) {
       console.log();
     }
   }
 
   // ---- Project update ----
   if (scope === 'project' || scope === 'both') {
-    if (scope === 'both' && !options.skills) {
+    if (scope === 'both' && !updateOptions.skills) {
       console.log(`${BOLD}Project Skills${RESET}`);
     }
-    const { successCount, failCount, foundCount } = await updateProjectSkills(options.skills);
+    const { successCount, failCount, foundCount } = await updateProjectSkills(
+      updateOptions.skills,
+      { checkOnly }
+    );
     totalSuccess += successCount;
     totalFail += failCount;
     totalFound += foundCount;
   }
 
   // If filtering by name and nothing was found anywhere, tell the user
-  if (options.skills && totalFound === 0) {
-    console.log(`${DIM}No installed skills found matching: ${options.skills.join(', ')}${RESET}`);
+  if (updateOptions.skills && totalFound === 0) {
+    console.log(
+      `${DIM}No installed skills found matching: ${updateOptions.skills.join(', ')}${RESET}`
+    );
   }
 
   console.log();
-  if (totalSuccess > 0) {
+  if (!checkOnly && totalSuccess > 0) {
     console.log(`${TEXT}✓ Updated ${totalSuccess} skill(s)${RESET}`);
   }
   if (totalFail > 0) {
@@ -826,9 +876,10 @@ async function runUpdate(args: string[] = []): Promise<void> {
     // No updates found/attempted - the sub-functions already printed their messages
   }
 
-  // Track telemetry
+  // Track telemetry — `check` runs are reported under a dedicated event so
+  // they don't inflate the `update` success/fail rate.
   track({
-    event: 'update',
+    event: checkOnly ? 'check' : 'update',
     scope,
     skillCount: String(totalSuccess + totalFail),
     successCount: String(totalSuccess),
@@ -903,6 +954,8 @@ async function main(): Promise<void> {
       await runList(restArgs);
       break;
     case 'check':
+      await runUpdate(restArgs, { checkOnly: true });
+      break;
     case 'update':
     case 'upgrade':
       await runUpdate(restArgs);
