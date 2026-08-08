@@ -389,6 +389,45 @@ describe('parseAddOptions', () => {
     expect(result.options.list).toBe(true);
     expect(result.options.global).toBe(true);
   });
+
+  // POSIX-style combined short flags. Before #793 these were silently dropped
+  // as unknown tokens, leaving `-y`/`-g`/`-l` unset and re-prompting users.
+  it('should expand `-yg` into -y and -g (combined short flags, fixes #793)', () => {
+    const result = parseAddOptions(['source', '-yg', '--agent', 'claude-code']);
+    expect(result.source).toEqual(['source']);
+    expect(result.options.yes).toBe(true);
+    expect(result.options.global).toBe(true);
+    expect(result.options.agent).toEqual(['claude-code']);
+  });
+
+  it('should expand `-gy` into -g and -y regardless of order (fixes #793)', () => {
+    const result = parseAddOptions(['source', '-gy']);
+    expect(result.options.global).toBe(true);
+    expect(result.options.yes).toBe(true);
+  });
+
+  it('should expand `-ygl` into -y, -g, -l (three-flag combo, fixes #793)', () => {
+    const result = parseAddOptions(['source', '-ygl']);
+    expect(result.options.yes).toBe(true);
+    expect(result.options.global).toBe(true);
+    expect(result.options.list).toBe(true);
+  });
+
+  it('should leave unknown combined letters as a single token (fixes #793)', () => {
+    // `-x` is not a recognized short flag, so `-yx` must NOT be split into `-y -x`
+    // — that would surprise users by activating `-y` from a typo'd flag.
+    const result = parseAddOptions(['source', '-yx']);
+    expect(result.options.yes).toBeUndefined();
+    expect(result.options.global).toBeUndefined();
+  });
+
+  it('should pass through long flags unchanged when combined chars look like short flags (fixes #793)', () => {
+    // `--yg` is a long-flag form (which we don't recognize) — must NOT be split
+    // into `-y -g`; only single-dash multi-char tokens are eligible.
+    const result = parseAddOptions(['source', '--yg']);
+    expect(result.options.yes).toBeUndefined();
+    expect(result.options.global).toBeUndefined();
+  });
 });
 
 describe('openclaw source blocking', () => {
