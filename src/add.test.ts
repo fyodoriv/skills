@@ -4,7 +4,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { runCli } from './test-utils.ts';
 import { shouldInstallInternalSkills } from './skills.ts';
-import { parseAddOptions } from './add.ts';
+import { parseAddOptions, getLocalLockSource } from './add.ts';
 
 describe('add command', () => {
   let testDir: string;
@@ -388,6 +388,50 @@ describe('parseAddOptions', () => {
     expect(result.options.fullDepth).toBe(true);
     expect(result.options.list).toBe(true);
     expect(result.options.global).toBe(true);
+  });
+});
+
+describe('getLocalLockSource (#561)', () => {
+  // Bug: `npx skills add ./docs` records `/Users/alice/repos/.../docs`
+  // (an absolute, machine-specific path) into the checked-in
+  // `skills-lock.json`. Other developers running `experimental_install`
+  // hit a path that doesn't exist on their machine. Fix: store
+  // `./docs` so the lock is reproducible across machines.
+
+  it('returns ./relative form for path inside cwd (POSIX, fixes #561)', () => {
+    expect(getLocalLockSource('/Users/alice/project/docs', '/Users/alice/project')).toBe('./docs');
+  });
+
+  it('returns ./nested/path for deeper relative paths (fixes #561)', () => {
+    expect(getLocalLockSource('/Users/alice/project/skills/foo', '/Users/alice/project')).toBe(
+      './skills/foo'
+    );
+  });
+
+  it('returns "." for cwd itself (fixes #561)', () => {
+    expect(getLocalLockSource('/Users/alice/project', '/Users/alice/project')).toBe('.');
+  });
+
+  it('keeps absolute path when target is OUTSIDE cwd (fixes #561)', () => {
+    // `../../tmp/x` is too fragile for a checked-in lock file —
+    // a teammate cloning the repo to a different parent dir hits a
+    // different absolute path. Keep the absolute path so the user
+    // sees the surprise on first use rather than silently breaking.
+    expect(getLocalLockSource('/tmp/external-skills', '/Users/alice/project')).toBe(
+      '/tmp/external-skills'
+    );
+  });
+
+  it('keeps absolute path for sibling project directories (fixes #561)', () => {
+    expect(getLocalLockSource('/Users/alice/other-project/skills', '/Users/alice/project')).toBe(
+      '/Users/alice/other-project/skills'
+    );
+  });
+
+  it('passes through a value that is already relative (defensive)', () => {
+    // If something upstream already gave us a relative path, don't
+    // double-process — leave it alone.
+    expect(getLocalLockSource('./docs', '/Users/alice/project')).toBe('./docs');
   });
 });
 

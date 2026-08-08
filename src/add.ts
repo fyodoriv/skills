@@ -2,7 +2,7 @@ import * as p from '@clack/prompts';
 import pc from 'picocolors';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
-import { sep } from 'path';
+import { isAbsolute, relative, sep } from 'path';
 import { parseSource, getOwnerRepo, parseOwnerRepo, isRepoPrivate } from './source-parser.ts';
 import { stripTerminalEscapes } from './sanitize.ts';
 import { searchMultiselect } from './prompts/search-multiselect.ts';
@@ -425,6 +425,33 @@ export interface AddOptions {
   fullDepth?: boolean;
   copy?: boolean;
   dangerouslyAcceptOpenclawRisks?: boolean;
+}
+
+/**
+ * For local sources, compute the path to record in `skills-lock.json`.
+ *
+ * The local lock is checked into version control, so absolute paths
+ * (e.g. `/Users/alice/repos/project/docs`) leak per-developer machine
+ * state and break collaboration: another developer running
+ * `experimental_install` from the same project sees a path that doesn't
+ * exist on their machine. See #561.
+ *
+ * Strategy:
+ * - If the absolute path is INSIDE `cwd`, save a `./relative/path`
+ *   form. This is the common case (`npx skills add ./docs`).
+ * - If the absolute path is OUTSIDE `cwd`, keep the absolute path.
+ *   Cross-project local installs are a rarer pattern; relative paths
+ *   like `../../../tmp/somedir` are too fragile to rely on.
+ */
+export function getLocalLockSource(absolutePath: string, cwd: string): string {
+  if (!isAbsolute(absolutePath)) return absolutePath;
+  const rel = relative(cwd, absolutePath);
+  if (rel === '' || rel === '.') return '.';
+  if (rel.startsWith('..') || isAbsolute(rel)) return absolutePath;
+  // Normalize to POSIX-style `./path` so the lock file is platform-portable
+  // (Windows backslashes inside a checked-in JSON file are a mess).
+  const posix = rel.split(sep).join('/');
+  return `./${posix}`;
 }
 
 /**
@@ -1632,10 +1659,16 @@ export async function runAdd(args: string[], options: AddOptions = {}): Promise<
               blobResult && 'snapshotHash' in skill
                 ? (skill as BlobSkill).snapshotHash
                 : await computeSkillFolderHash(skill.path);
+            // For local sources, normalize the absolute path to a project-
+            // relative form so the checked-in lock file is reproducible
+            // across machines. See #561 + getLocalLockSource() above.
+            const baseLockSource = lockSource || parsed.url;
+            const normalizedLockSource =
+              parsed.type === 'local' ? getLocalLockSource(baseLockSource, cwd) : baseLockSource;
             await addSkillToLocalLock(
               skill.name,
               {
-                source: lockSource || parsed.url,
+                source: normalizedLockSource,
                 ref: parsed.ref,
                 sourceType: parsed.type,
                 computedHash,
