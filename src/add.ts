@@ -3,7 +3,13 @@ import pc from 'picocolors';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { sep } from 'path';
-import { parseSource, getOwnerRepo, parseOwnerRepo, isRepoPrivate } from './source-parser.ts';
+import {
+  parseSource,
+  getLockSource,
+  getOwnerRepo,
+  parseOwnerRepo,
+  isRepoPrivate,
+} from './source-parser.ts';
 import { stripTerminalEscapes } from './sanitize.ts';
 import { searchMultiselect } from './prompts/search-multiselect.ts';
 
@@ -1541,11 +1547,10 @@ export async function runAdd(args: string[], options: AddOptions = {}): Promise<
     // Normalize source to owner/repo format for telemetry
     const normalizedSource = getOwnerRepo(parsed);
 
-    // Preserve SSH URLs in lock files instead of normalizing to owner/repo shorthand.
-    // When normalizedSource is used, parseSource() later resolves it to HTTPS,
-    // breaking restore for private repos that require SSH authentication.
-    const isSSH = parsed.url.startsWith('git@');
-    const lockSource = isSSH ? parsed.url : normalizedSource;
+    // Compute the value that should end up in `source` inside skills-lock.json.
+    // See `getLockSource` for the rules (preserves SSH URLs + subpath suffixes;
+    // fixes #1005 / precedent #588).
+    const lockSource = getLockSource(parsed);
 
     // Only track if we have a valid remote source and it's not a private repo
     if (normalizedSource) {

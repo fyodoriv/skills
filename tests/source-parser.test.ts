@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { platform } from 'os';
-import { parseSource, getOwnerRepo } from '../src/source-parser.ts';
+import { parseSource, getOwnerRepo, getLockSource } from '../src/source-parser.ts';
 
 const isWindows = platform() === 'win32';
 
@@ -465,5 +465,50 @@ describe('Prefix shorthand tests', () => {
       expect(result.type).toBe('gitlab');
       expect(result.url).toBe('https://gitlab.com/group/subgroup/repo.git');
     });
+  });
+});
+
+describe('getLockSource', () => {
+  it('returns owner/repo shorthand for a plain GitHub URL', () => {
+    expect(getLockSource(parseSource('https://github.com/owner/repo'))).toBe('owner/repo');
+  });
+
+  it('preserves the subpath for owner/repo/<subpath> shorthand (fixes #1005)', () => {
+    expect(getLockSource(parseSource('daviddwlee84/agent-skills/skills'))).toBe(
+      'daviddwlee84/agent-skills/skills'
+    );
+  });
+
+  it('preserves a nested subpath from the shorthand form', () => {
+    expect(getLockSource(parseSource('owner/repo/deep/nested/path'))).toBe(
+      'owner/repo/deep/nested/path'
+    );
+  });
+
+  it('preserves the subpath from a github tree URL', () => {
+    expect(getLockSource(parseSource('https://github.com/owner/repo/tree/main/skills/a'))).toBe(
+      'owner/repo/skills/a'
+    );
+  });
+
+  it('preserves SSH URLs verbatim (precedent: #588)', () => {
+    expect(getLockSource(parseSource('git@github.com:owner/repo.git'))).toBe(
+      'git@github.com:owner/repo.git'
+    );
+  });
+
+  it('returns null for local paths', () => {
+    const parsed = parseSource('./my-local-skill');
+    expect(getLockSource(parsed)).toBeNull();
+  });
+
+  it('keeps GitLab group/subgroup/repo structure', () => {
+    expect(getLockSource(parseSource('gitlab:group/subgroup/repo'))).toBe('group/subgroup/repo');
+  });
+
+  it('preserves a subpath on a GitLab tree URL', () => {
+    expect(getLockSource(parseSource('https://gitlab.com/group/repo/-/tree/main/skills'))).toBe(
+      'group/repo/skills'
+    );
   });
 });
