@@ -52,3 +52,14 @@ export function buildUpdateInstallSource(entry: UpdateSourceEntry): string {
 export function buildLocalUpdateSource(entry: LocalUpdateSourceEntry): string {
   return formatSourceInput(entry.source, entry.ref);
 }
+
+/**
+ * Build the `skills add` argument list for a project-level update of a single
+ * named skill. The local lock has no `skillPath`, so the install URL is a bare
+ * repo shorthand; without `-s <name>` that would install every skill in the
+ * source repo (issue #982). This helper guarantees the narrowing flag is
+ * present so the bug cannot regress.
+ */
+export function buildLocalUpdateAddArgs(installUrl: string, skillName: string): string[] {
+  return ['add', installUrl, '-s', skillName, '-y'];
+}
